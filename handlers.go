@@ -135,9 +135,11 @@ func (s *server) GetHealth() http.HandlerFunc {
 				"dlq_rabbit":               deliveryStats.dlqRabbit.Load(),
 				"dlq_disk":                 deliveryStats.dlqDiskFallback.Load(),
 				"undecryptable_total":      undecryptableStats.total.Load(),
+				"undecryptable_retry_sent": undecryptableStats.retrySent.Load(),
 				"undecryptable_recovered":  undecryptableStats.recovered.Load(),
 				"undecryptable_gave_up":    undecryptableStats.gaveUp.Load(),
 				"undecryptable_skipped":    undecryptableStats.skipped.Load(),
+				"undecryptable_pending":    uint64(max(0, undecryptableStats.pending.Load())),
 			},
 		}
 		response.OutboxPending, response.OutboxOldestAge = outboxPendingStats(s.db)
@@ -3416,8 +3418,14 @@ func (s *server) RequestHistorySync() http.HandlerFunc {
 
 		txtid := r.Context().Value("userinfo").(Values).Get("Id")
 
-		if clientManager.GetWhatsmeowClient(txtid) == nil {
+		client := clientManager.GetWhatsmeowClient(txtid)
+		if client == nil {
 			s.Respond(w, r, http.StatusInternalServerError, errors.New("no session"))
+			return
+		}
+		ownJID, err := ownPrimaryJID(client)
+		if err != nil {
+			s.Respond(w, r, http.StatusInternalServerError, errors.New("not logged in"))
 			return
 		}
 
@@ -3432,11 +3440,17 @@ func (s *server) RequestHistorySync() http.HandlerFunc {
 			}
 		}
 
-		// Get or create MessageInfo from cache or query parameters
+		// Get or create MessageInfo from cache or query parameters. Clone the
+		// cached struct: the query overrides below must not mutate the shared
+		// pointer stored in lastMessageCache.
 		var info *types.MessageInfo
 		if cachedInfo, found := lastMessageCache.Get(txtid); found {
-			info = cachedInfo.(*types.MessageInfo)
-		} else {
+			if cached, ok := cachedInfo.(*types.MessageInfo); ok && cached != nil {
+				cloned := *cached
+				info = &cloned
+			}
+		}
+		if info == nil {
 			info = &types.MessageInfo{}
 		}
 
@@ -3463,16 +3477,15 @@ func (s *server) RequestHistorySync() http.HandlerFunc {
 			}
 		}
 
-		historyMsg := clientManager.GetWhatsmeowClient(txtid).BuildHistorySyncRequest(info, count)
+		historyMsg := client.BuildHistorySyncRequest(info, count)
 		if historyMsg == nil {
 			s.Respond(w, r, http.StatusInternalServerError, errors.New("Failed to build history sync request."))
 			return
 		}
 
-		targetJID := types.JID{Server: "s.whatsapp.net", User: "status"}
 		log.Debug().
 			Str("userID", txtid).
-			Str("target", targetJID.String()).
+			Str("target", ownJID.String()).
 			Int("count", count).
 			Str("chat_jid", info.Chat.String()).
 			Str("oldest_msg_id", string(info.ID)).
@@ -3480,12 +3493,12 @@ func (s *server) RequestHistorySync() http.HandlerFunc {
 			Time("oldest_msg_timestamp", info.Timestamp).
 			Msg("Preparing to send history sync request")
 
-		resp, err = sendMessageWithRecovery(txtid, clientManager.GetWhatsmeowClient(txtid), context.Background(), clientManager.GetMyClient(txtid).WAClient.Store.ID.ToNonAD(), historyMsg, whatsmeow.SendRequestExtra{Peer: true})
+		resp, err = sendPeerMessageWithRecovery(txtid, client, context.Background(), ownJID, historyMsg, whatsmeow.SendRequestExtra{Peer: true})
 		if err != nil {
 			log.Error().
 				Str("userID", txtid).
 				Err(err).
-				Interface("target_jid", targetJID).
+				Interface("target_jid", ownJID).
 				Interface("history_msg", historyMsg).
 				Msg("Failed to send history sync request")
 			s.Respond(w, r, http.StatusInternalServerError, errors.New("Failed to request history sync."))
@@ -6570,10 +6583,14 @@ func (s *server) RequestUnavailableMessage() http.HandlerFunc {
 			s.Respond(w, r, http.StatusBadRequest, errors.New("status broadcast not supported, retry skipped"))
 			return
 		}
+		if chatJID.Server == types.NewsletterServer {
+			s.Respond(w, r, http.StatusBadRequest, errors.New("newsletter not supported, retry skipped"))
+			return
+		}
 
 		// Send the request with Peer: true as required by the documentation
 		// (caminho Ãºnico compartilhado com o auto-retry; timeout de 30s preservado).
-		resp, err := sendUnavailableMessageRequest(client, chatJID, senderJID, t.ID, 30*time.Second)
+		resp, err := sendUnavailableMessageRequest(txtid, client, chatJID, senderJID, t.ID, 30*time.Second)
 		if err != nil {
 			s.Respond(w, r, http.StatusInternalServerError, errors.New(fmt.Sprintf("failed to send unavailable message request: %s", err)))
 			return

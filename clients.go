@@ -36,6 +36,24 @@ type messageSender interface {
 	SendMessage(context.Context, types.JID, *waE2E.Message, ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error)
 }
 
+// ownPrimaryJID returns the logged-in user's own phone-number JID without the
+// device suffix. Peer data operation requests (history sync, placeholder
+// resend) must be addressed to this JID, not to the remote chat.
+func ownPrimaryJID(client *whatsmeow.Client) (types.JID, error) {
+	if client == nil || client.Store == nil || client.Store.ID == nil {
+		return types.EmptyJID, errors.New("client not logged in")
+	}
+	jid := client.Store.ID.ToNonAD()
+	if jid.IsEmpty() {
+		return types.EmptyJID, errors.New("client not logged in")
+	}
+	return jid, nil
+}
+
+// sendPeerMessageWithRecovery is a test seam over sendMessageWithRecovery so
+// peer requests keep socket recovery behavior and can be faked in tests.
+var sendPeerMessageWithRecovery = sendMessageWithRecovery
+
 type chatPresenceSender interface {
 	recoverableSocket
 	SendChatPresence(context.Context, types.JID, types.ChatPresence, types.ChatPresenceMedia) error

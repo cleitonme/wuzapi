@@ -926,11 +926,15 @@ paths:
         - Chat
       summary: Request unavailable message
       description: |
-        Requests a copy of a message that couldn't be decrypted from the sender's primary device. 
+        Requests a copy of a message that couldn't be decrypted. The peer request is sent to the
+        authenticated user's own primary device, which then attempts to resend the message content.
         This is useful when you receive an encrypted message that your client was unable to decrypt.
 
-        The response to this request will come as a normal message event with the `UnavailableRequestID` field set to the request message ID. 
-        The sender's primary device will attempt to resend the message content.
+        The response to this request will come as a normal message event with the `UnavailableRequestID` field set to the request message ID.
+        Recovery is best-effort: WhatsApp may not resend, and `view_once`/`sender_drop` messages are not recoverable.
+        The automatic retry counters are exposed under `delivery` in `GET /health`
+        (`undecryptable_total`, `undecryptable_retry_sent`, `undecryptable_recovered`,
+        `undecryptable_gave_up`, `undecryptable_skipped`, `undecryptable_pending`).
       security:
         - ApiKeyAuth: []
       requestBody:
