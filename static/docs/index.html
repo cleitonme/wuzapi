@@ -1000,6 +1000,50 @@
   "success": true
 }</code></pre>
             </div>
+
+            <div class="endpoint">
+                <h3><span class="method get">GET</span> <span class="path">/user/pn/{lid}</span></h3>
+                <p>Resolves an <code>@lid</code> identifier to its <code>@s.whatsapp.net</code> JID using the local WhatsApp LID mapping store. If no mapping is known, the endpoint returns <code>404</code>; it never estimates a JID.</p>
+
+                <h4>Path Parameters:</h4>
+                <table class="api-table">
+                    <thead>
+                        <tr>
+                            <th>Parameter</th>
+                            <th>Type</th>
+                            <th>Description</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="required">lid</td>
+                            <td>String</td>
+                            <td>LID identifier ending in <code>@lid</code></td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <h4>Request Example:</h4>
+                <pre><code class="language-bash">curl -s -X GET -H 'Token: 1234ABCD' http://localhost:8080/user/pn/123456789@lid</code></pre>
+
+                <h4>Response:</h4>
+                <pre><code class="language-json">{
+  "code": 200,
+  "data": {
+    "jid": "5511999999999@s.whatsapp.net",
+    "lid": "123456789@lid",
+    "source": "local"
+  },
+  "success": true
+}</code></pre>
+
+                <h4>Unresolved:</h4>
+                <pre><code class="language-json">{
+  "code": 404,
+  "error": "could not resolve phone-number JID for LID 123456789@lid: no known mapping",
+  "success": false
+}</code></pre>
+            </div>
         </section>
 
         <section id="group">

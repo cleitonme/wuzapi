@@ -130,6 +130,7 @@ func (s *server) routes() {
 	s.router.Handle("/user/avatar", c.Then(s.GetAvatar())).Methods("POST")
 	s.router.Handle("/user/contacts", c.Then(s.GetContacts())).Methods("GET")
 	s.router.Handle("/user/lid/{jid}", c.Then(s.GetUserLID())).Methods("GET")
+	s.router.Handle("/user/pn/{lid}", c.Then(s.GetUserPN())).Methods("GET")
 
 	s.router.Handle("/contact/add", c.Then(s.AddContact())).Methods("POST")
 

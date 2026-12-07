@@ -498,6 +498,44 @@ Response:
 
 ---
 
+## Resolves a LID to its WhatsApp JID
+
+Resolves an `@lid` identifier to the corresponding phone-number JID (`@s.whatsapp.net`) using the local WhatsApp LID mapping store. When no mapping is known, the endpoint returns `404` and a clear error; the API never estimates or invents a JID.
+
+Endpoint: _/user/pn/{lid}_
+
+Method: **GET**
+
+```
+curl -s -X GET -H 'Token: 1234ABCD' http://localhost:8080/user/pn/123456789@lid
+```
+
+Response:
+
+```json
+{
+  "code": 200,
+  "data": {
+    "jid": "5511999999999@s.whatsapp.net",
+    "lid": "123456789@lid",
+    "source": "local"
+  },
+  "success": true
+}
+```
+
+When the mapping is not available:
+
+```json
+{
+  "code": 404,
+  "error": "could not resolve phone-number JID for LID 123456789@lid: no known mapping",
+  "success": false
+}
+```
+
+---
+
 
 # Chat
 

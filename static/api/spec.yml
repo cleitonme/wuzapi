@@ -765,6 +765,53 @@ paths:
           description: Invalid or missing token
         404:
           description: User not found
+  /user/pn/{lid}:
+    get:
+      tags:
+        - User
+      summary: Resolve a LID to its WhatsApp phone-number JID
+      description: |
+        Resolves an **@lid** identifier to the corresponding **@s.whatsapp.net** JID
+        using the local WhatsApp LID mapping store. When no mapping is known the
+        endpoint returns **404**; it never estimates or invents a JID.
+      parameters:
+        - name: lid
+          in: path
+          required: true
+          description: LID identifier ending in @lid
+          schema:
+            type: string
+            example: "123456789@lid"
+      security:
+        - UserTokenAuth: []
+      responses:
+        200:
+          description: LID resolved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jid:
+                    type: string
+                    example: "5511999999999@s.whatsapp.net"
+                    description: Phone-number JID corresponding to the LID
+                  lid:
+                    type: string
+                    example: "123456789@lid"
+                    description: LID that was resolved
+                  source:
+                    type: string
+                    example: "local"
+                    description: Source of the mapping
+        400:
+          description: Missing or invalid LID (must end in @lid)
+        401:
+          description: Invalid or missing token
+        404:
+          description: No phone-number JID mapping is known for this LID
+        500:
+          description: No session or LID mapping store unavailable
   /chat/delete:
     post:
       tags:

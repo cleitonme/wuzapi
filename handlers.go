@@ -6544,6 +6544,68 @@ func (s *server) GetUserLID() http.HandlerFunc {
 	}
 }
 
+// GetUserPN resolves a LID (@lid) to the corresponding phone-number JID (@s.whatsapp.net)
+func (s *server) GetUserPN() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		txtid := r.Context().Value("userinfo").(Values).Get("Id")
+		client := clientManager.GetWhatsmeowClient(txtid)
+		if client == nil {
+			s.Respond(w, r, http.StatusInternalServerError, errors.New("no session"))
+			return
+		}
+
+		vars := mux.Vars(r)
+		lidParam := vars["lid"]
+		if lidParam == "" {
+			s.Respond(w, r, http.StatusBadRequest, errors.New("missing lid parameter"))
+			return
+		}
+
+		lid, ok := parseJID(lidParam)
+		if !ok {
+			s.Respond(w, r, http.StatusBadRequest, errors.New("invalid jid format"))
+			return
+		}
+
+		if lid.Server != types.HiddenUserServer {
+			s.Respond(w, r, http.StatusBadRequest, errors.New("jid must be a LID ending in @lid"))
+			return
+		}
+		lid = lid.ToNonAD()
+
+		if client.Store == nil || client.Store.LIDs == nil {
+			s.Respond(w, r, http.StatusInternalServerError, errors.New("LID-to-PN mapping store is not available"))
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+
+		pn, err := client.Store.LIDs.GetPNForLID(ctx, lid)
+		if err != nil {
+			s.Respond(w, r, http.StatusInternalServerError, fmt.Errorf("could not resolve phone-number JID for LID %s: %w", lid, err))
+			return
+		}
+		if pn.IsEmpty() {
+			s.Respond(w, r, http.StatusNotFound, fmt.Errorf("could not resolve phone-number JID for LID %s: no known mapping", lid))
+			return
+		}
+		pn = pn.ToNonAD()
+
+		response := map[string]interface{}{
+			"jid":    pn.String(),
+			"lid":    lid.String(),
+			"source": "local",
+		}
+		responseJson, err := json.Marshal(response)
+		if err != nil {
+			s.Respond(w, r, http.StatusInternalServerError, err)
+			return
+		}
+		s.Respond(w, r, http.StatusOK, string(responseJson))
+	}
+}
+
 // RequestUnavailableMessage requests a copy of a message that couldn't be decrypted
 func (s *server) RequestUnavailableMessage() http.HandlerFunc {
 
