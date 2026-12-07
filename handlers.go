@@ -3254,21 +3254,22 @@ func (s *server) SendPoll() http.HandlerFunc {
 func (s *server) DeleteMessage() http.HandlerFunc {
 
 	type textStruct struct {
-		Phone string
-		Id    string
+		Phone     string
+		Id        string
+		SenderJID string
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
 
 		txtid := r.Context().Value("userinfo").(Values).Get("Id")
 
-		if clientManager.GetWhatsmeowClient(txtid) == nil {
+		client := clientManager.GetWhatsmeowClient(txtid)
+		if client == nil {
 			s.Respond(w, r, http.StatusInternalServerError, errors.New("no session"))
 			return
 		}
 
 		msgid := ""
-		var resp whatsmeow.SendResponse
 
 		decoder := json.NewDecoder(r.Body)
 		var t textStruct
@@ -3296,7 +3297,28 @@ func (s *server) DeleteMessage() http.HandlerFunc {
 			return
 		}
 
-		resp, err = sendMessageWithRecovery(txtid, clientManager.GetWhatsmeowClient(txtid), context.Background(), recipient, clientManager.GetWhatsmeowClient(txtid).BuildRevoke(recipient, types.EmptyJID, msgid))
+		message, err := buildDeleteMessage(client, recipient, t.SenderJID, msgid)
+		if err != nil {
+			s.Respond(w, r, http.StatusBadRequest, err)
+			return
+		}
+
+		// Deleting another participant's message requires a group admin. The
+		// server enforces this too, but validating here turns a silent no-op
+		// (HTTP 200 with the message still present) into a clear error.
+		if !message.GetProtocolMessage().GetKey().GetFromMe() {
+			info, err := getGroupInfoForRevoke(r.Context(), client, recipient)
+			if err != nil {
+				s.Respond(w, r, http.StatusInternalServerError, errors.New(fmt.Sprintf("failed to verify group admin permission: %v", err)))
+				return
+			}
+			if !userIsGroupAdmin(info, ownRevokeJIDs(client)...) {
+				s.Respond(w, r, http.StatusForbidden, errNotGroupAdmin)
+				return
+			}
+		}
+
+		resp, err := sendMessageWithRecovery(txtid, client, r.Context(), recipient, message)
 		if err != nil {
 			s.Respond(w, r, http.StatusInternalServerError, errors.New(fmt.Sprintf("error sending message: %v", err)))
 			return

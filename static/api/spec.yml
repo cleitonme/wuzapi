@@ -769,8 +769,12 @@ paths:
     post:
       tags:
         - Chat 
-      summary: Deletes a message sent by user
-      description: Deletes a messages sent by the same user
+      summary: Deletes a message
+      description: >-
+        Deletes a message. Omit SenderJID to delete your own message. To delete
+        another group member's message, provide the original author in SenderJID
+        and set Phone to the group JID ending in @g.us. The authenticated user
+        must be an admin or super admin of that group (HTTP 403 otherwise).
       security:
         - ApiKeyAuth: []
       requestBody:
@@ -787,6 +791,12 @@ paths:
             application/json:
               schema:
                 example: { "code": 200, "data": { "Details": "Message deleted" }, "success": true }
+        400:
+          description: Invalid payload, invalid SenderJID or SenderJID of another user outside a group
+        403:
+          description: Authenticated user is not an admin of the target group
+        500:
+          description: Failed to verify group admin permission or to send the revoke
   /chat/markread:
     post:
       tags:
@@ -2616,7 +2626,17 @@ definitions:
         example: "1234-abcd-21234"
       Phone:
         type: string
-        example: "5491155553934"
+        description: Destination chat; use the full group JID ending in @g.us for group messages.
+        example: "120363000000000000@g.us"
+      SenderJID:
+        type: string
+        description: >-
+          Optional original message author. Omit or leave empty for own messages.
+          Otherwise provide a numeric user JID ending in @s.whatsapp.net or @lid.
+          Legacy @c.us is normalized to @s.whatsapp.net. Device/agent suffixes are
+          validated and removed. Bare numbers, whitespace, multiple @ signs and
+          group, broadcast or newsletter JIDs are rejected with HTTP 400.
+        example: "5491155553935@s.whatsapp.net"
   Markread:
     type: object
     required:

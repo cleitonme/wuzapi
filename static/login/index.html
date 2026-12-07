@@ -274,8 +274,9 @@
       <div class="content">
         <div class="ui message info hidden" id="deleteMessageContainer"></div>
         <div class="ui form">
-          <div class="field"><label>Phone</label><input id="messagedeletephone" type="text" placeholder="Type phone number"></div>
+          <div class="field"><label>Phone</label><input id="messagedeletephone" type="text" placeholder="Type phone number or group JID"></div>
           <div class="field"><label>Message ID</label><input id="messagedeleteid" type="text" placeholder="Type the message id"></div>
+          <div class="field"><label>Sender JID (optional, group admin only)</label><input id="messagedeletesender" type="text" placeholder="Original author JID for another member's message"></div>
         </div>
       </div>
       <div class="actions">
@@ -500,13 +501,16 @@
   async function deleteMessage() {
     const deletePhone = document.getElementById('messagedeletephone').value.trim();
     const deleteId = document.getElementById('messagedeleteid').value;
+    const deleteSender = document.getElementById('messagedeletesender').value.trim();
     const myHeaders = new Headers();
     myHeaders.append('token', token);
     myHeaders.append('Content-Type', 'application/json');
+    const payload = {Phone: deletePhone, Id: deleteId};
+    if (deleteSender) payload.SenderJID = deleteSender;
     res = await fetch(baseUrl + "/chat/delete", {
       method: "POST",
       headers: myHeaders,
-      body: JSON.stringify({Phone: deletePhone, Id: deleteId})
+      body: JSON.stringify(payload)
     });
     data = await res.json();
     return data;
