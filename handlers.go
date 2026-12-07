@@ -4793,7 +4793,7 @@ func (s *server) UpdateGroupParticipants() http.HandlerFunc {
 			return
 		}
 
-		_, err = clientManager.GetWhatsmeowClient(txtid).UpdateGroupParticipants(context.Background(), group, phoneParsed, action)
+		results, err := clientManager.GetWhatsmeowClient(txtid).UpdateGroupParticipants(r.Context(), group, phoneParsed, action)
 
 		if err != nil {
 			log.Error().Str("error", fmt.Sprintf("%v", err)).Msg("failed to change participant group")
@@ -4802,14 +4802,14 @@ func (s *server) UpdateGroupParticipants() http.HandlerFunc {
 			return
 		}
 
-		response := map[string]interface{}{"Details": "Group Participants updated successfully"}
-		responseJson, err := json.Marshal(response)
-
-		if err != nil {
-			s.Respond(w, r, http.StatusInternalServerError, err)
-		} else {
-			s.Respond(w, r, http.StatusOK, string(responseJson))
+		outcome := buildGroupParticipantUpdateOutcome(results)
+		if !outcome.Success {
+			log.Warn().
+				Int("status", outcome.Status).
+				Str("details", outcome.Error).
+				Msg("group participants update was not fully completed")
 		}
+		s.respondGroupParticipantUpdate(w, outcome)
 
 		return
 	}

@@ -1857,7 +1857,12 @@ paths:
       tags:
         - Group
       summary: Add, remove, promote or demote participants from a group
-      description: Adds or removes participants from the specified WhatsApp group.
+      description: |
+        Adds, removes, promotes or demotes participants in the specified WhatsApp group.
+        WhatsApp reports per-participant failures in the response body instead of failing the
+        whole request. A 200 response means every change was confirmed. A 207 response means
+        at least one change was rejected or is pending (for example an invite created because
+        of the participant's privacy settings) and includes per-participant details.
       security:
         - ApiKeyAuth: []
       requestBody:
@@ -1868,11 +1873,162 @@ paths:
               $ref: '#/definitions/UpdateGroupParticipants'
       responses:
         200:
+          description: All requested participant changes were confirmed by WhatsApp
+          content:
+            application/json:
+              schema:
+                example: { "code": 200, "data": { "Details": "Group Participants updated successfully", "Participants": [ { "JID": "5491155553333@s.whatsapp.net", "PhoneNumber": "5491155553333@s.whatsapp.net", "Status": "success" } ], "Summary": { "Total": 1, "Success": 1, "Pending": 0, "Failed": 0 } }, "success": true }
+        207:
+          description: One or more participant changes were not completed (rejected by WhatsApp or waiting for the participant to accept an invite)
+          content:
+            application/json:
+              schema:
+                example: { "code": 207, "success": false, "error": "group participants update not fully completed: 0 succeeded, 0 failed, 1 pending", "data": { "Details": "Group participants update could not be completed", "Participants": [ { "JID": "5491155553333@s.whatsapp.net", "Status": "pending", "Error": 403, "ErrorDescription": "forbidden: privacy settings may prevent this change", "AddRequest": { "Code": "abc123", "Expiration": "2026-12-14T10:00:00Z" } } ], "Summary": { "Total": 1, "Success": 0, "Pending": 1, "Failed": 0 } } }
+        400:
+          description: Invalid payload or parameters
+          content:
+            application/json:
+              schema:
+                example: { "code": 400, "error": "missing Phone in Payload", "success": false }
+        500:
+          description: The update failed or was not confirmed by WhatsApp
+          content:
+            application/json:
+              schema:
+                example: { "code": 500, "success": false, "error": "group participants update failed: 1 of 1 participant(s) were rejected by WhatsApp", "data": { "Details": "Group participants update failed", "Participants": [ { "JID": "5491155553333@s.whatsapp.net", "Status": "failed", "Error": 409, "ErrorDescription": "participant is already in the requested state" } ], "Summary": { "Total": 1, "Success": 0, "Pending": 0, "Failed": 1 } } }
+  /group/memberaddmode:
+    post:
+      tags:
+        - Group
+      summary: Set group member add mode
+      description: Configures who can add participants to the group, only admins (admin_add) or any participant (all_member_add).
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/definitions/GroupMemberAddMode'
+      responses:
+        200:
           description: Success
           content:
             application/json:
               schema:
-                example: { "code": 200, "data": { "Details": "Participants updated successfully" }, "success": true }
+                example: { "code": 200, "data": { "Details": "Group member add mode updated successfully" }, "success": true }
+        400:
+          description: Invalid group JID or mode
+          content:
+            application/json:
+              schema:
+                example: { "code": 400, "error": "invalid Mode in Payload, must be admin_add or all_member_add", "success": false }
+        500:
+          description: Failed to update the group setting
+          content:
+            application/json:
+              schema:
+                example: { "code": 500, "error": "failed to set group member add mode: ...", "success": false }
+  /group/requestparticipants:
+    get:
+      tags:
+        - Group
+      summary: List pending join requests
+      description: Lists participants who have requested to join the group. Requires join approval mode to be enabled and the session to be an admin of the group.
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - in: query
+          name: groupJID
+          schema:
+            type: string
+          required: true
+          description: The JID of the group
+      responses:
+        200:
+          description: Success
+          content:
+            application/json:
+              schema:
+                example: { "code": 200, "data": [ { "JID": "70072425046185@lid", "RequestedAt": "2026-05-27T00:34:40-03:00" } ], "success": true }
+        400:
+          description: Missing or invalid groupJID
+          content:
+            application/json:
+              schema:
+                example: { "code": 400, "error": "missing groupJID parameter", "success": false }
+        500:
+          description: Failed to retrieve pending join requests
+          content:
+            application/json:
+              schema:
+                example: { "code": 500, "error": "Failed to get group request participants: ...", "success": false }
+  /group/updaterequestparticipants:
+    post:
+      tags:
+        - Group
+      summary: Approve or reject pending join requests
+      description: Approves or rejects participants who requested to join the group.
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/definitions/UpdateGroupRequestParticipants'
+      responses:
+        200:
+          description: Success
+          content:
+            application/json:
+              schema:
+                example: { "code": 200, "data": { "Details": "Group request participants updated successfully" }, "success": true }
+        400:
+          description: Invalid payload or action
+          content:
+            application/json:
+              schema:
+                example: { "code": 400, "error": "invalid Action in Payload (must be approve or reject)", "success": false }
+        500:
+          description: Failed to update join requests
+          content:
+            application/json:
+              schema:
+                example: { "code": 500, "error": "failed to update group request participants: ...", "success": false }
+  /group/joinapprovalmode:
+    post:
+      tags:
+        - Group
+      summary: Toggle group join approval mode
+      description: Enables or disables the requirement that new members be approved by an admin before joining the group.
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/definitions/SetGroupJoinApprovalMode'
+      responses:
+        200:
+          description: Success
+          content:
+            application/json:
+              schema:
+                example: { "code": 200, "data": { "Details": "Group join approval mode updated successfully" }, "success": true }
+        400:
+          description: Invalid group JID or payload
+          content:
+            application/json:
+              schema:
+                example: { "code": 400, "error": "could not parse Group JID", "success": false }
+        500:
+          description: Failed to update join approval mode
+          content:
+            application/json:
+              schema:
+                example: { "code": 500, "error": "failed to set group join approval mode: ...", "success": false }
 
 definitions:
   ContextInfo:
@@ -2659,6 +2815,101 @@ definitions:
           type: string
           description: List of participant JIDs (e.g., 5491112345678@s.whatsapp.net or 5491112345678)
         example: [ "5491112345678", "5491123456789@s.whatsapp.net" ]
+
+  GroupMemberAddMode:
+    type: object
+    required:
+      - GroupJID
+      - Mode
+    properties:
+      GroupJID:
+        type: string
+        description: The JID of the group to configure
+        example: "120363312246943103@g.us"
+      Mode:
+        type: string
+        enum: [ "admin_add", "all_member_add" ]
+        description: admin_add to let only admins add participants, all_member_add to let any participant add them.
+        example: "admin_add"
+
+  UpdateGroupRequestParticipants:
+    type: object
+    required:
+      - GroupJID
+      - Action
+      - Phone
+    properties:
+      GroupJID:
+        type: string
+        description: The JID of the group
+        example: 120363312246943103@g.us
+      Action:
+        type: string
+        description: Action to perform ("approve" to accept join requests, "reject" to decline them)
+        enum: [approve, reject]
+        example: approve
+      Phone:
+        type: array
+        items:
+          type: string
+          description: List of requesting participant JIDs as returned by /group/requestparticipants (e.g. 70072425046185@lid)
+        example: [ "70072425046185@lid" ]
+
+  SetGroupJoinApprovalMode:
+    type: object
+    required:
+      - GroupJID
+      - Mode
+    properties:
+      GroupJID:
+        type: string
+        description: The JID of the group
+        example: 120363312246943103@g.us
+      Mode:
+        type: boolean
+        description: true to require admin approval for new members, false to disable it
+        example: true
+
+  GroupParticipantUpdateResult:
+    type: object
+    description: Per-participant result of POST /group/updateparticipants.
+    properties:
+      JID:
+        type: string
+        description: Primary JID of the participant
+        example: "5491155553333@s.whatsapp.net"
+      PhoneNumber:
+        type: string
+        description: Phone-number JID when known
+        example: "5491155553333@s.whatsapp.net"
+      LID:
+        type: string
+        description: LID JID when known
+        example: "70072425046185@lid"
+      Status:
+        type: string
+        enum: [success, pending, failed]
+        description: success when WhatsApp confirmed the change; pending when an invite must be accepted; failed when WhatsApp rejected the change.
+        example: success
+      Error:
+        type: integer
+        description: WhatsApp error code for failed or pending changes (for example 403, 404, 408, 409, 410, 500).
+        example: 403
+      ErrorDescription:
+        type: string
+        description: Human-readable explanation of the WhatsApp error code.
+        example: "forbidden: privacy settings may prevent this change"
+      AddRequest:
+        type: object
+        description: Present when WhatsApp created an invite request instead of adding the participant.
+        properties:
+          Code:
+            type: string
+            example: "abc123"
+          Expiration:
+            type: string
+            format: date-time
+            example: "2026-12-14T10:00:00Z"
 
   CreateGroup:
     type: object

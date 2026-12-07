@@ -82,7 +82,7 @@ var (
 
 var privateIPBlocks []*net.IPNet
 
-const version = "1.0.33"
+const version = "1.0.34"
 
 var fallbackWAVersion = store.WAVersionContainer{2, 3000, 1054751086}
 
