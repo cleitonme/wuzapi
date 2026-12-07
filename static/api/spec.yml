@@ -742,7 +742,7 @@ paths:
             type: string
             example: "5511999999999"
       security:
-        - UserTokenAuth: []
+        - ApiKeyAuth: []
       responses:
         200:
           description: JID and LID successfully retrieved
@@ -783,7 +783,7 @@ paths:
             type: string
             example: "123456789@lid"
       security:
-        - UserTokenAuth: []
+        - ApiKeyAuth: []
       responses:
         200:
           description: LID resolved successfully
