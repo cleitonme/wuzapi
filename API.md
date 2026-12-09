@@ -663,6 +663,7 @@ curl -X POST -H 'Token: 1234ABCD' -H 'Content-Type: application/json' --data '{"
 Sends a Sticker message. The API accepts:
 - **Static stickers**: `image/webp`
 - **Animated stickers**: `video/mp4`
+- **Audio stickers**: animated WebP (`Sticker`) plus `Audio` (OGG/Opus)
 
 The sticker data must be base64 encoded in data URI format (e.g., `data:image/webp;base64,...`).
 
@@ -694,6 +695,21 @@ Animated sticker:
 curl -X POST -H 'Token: 1234ABCD' -H 'Content-Type: application/json' --data '{"Phone":"5491155554444","Sticker":"data:video/mp4;base64,AAAAIGZ0eXBpc29t..."}' http://localhost:8080/chat/send/sticker
 ```
 
+
+---
+
+Audio sticker (sticker image plus sound):
+```
+curl -X POST -H 'Token: 1234ABCD' -H 'Content-Type: application/json' --data '{
+  "Phone":"5491155554444",
+  "Sticker":"data:image/webp;base64,UklGR...",
+  "Audio":"data:audio/ogg; codecs=opus;base64,T2dnUw...",
+  "Seconds":6
+}' http://localhost:8080/chat/send/sticker
+```
+
+The audio must be OGG/Opus. Other audio formats are converted with ffmpeg when the server has it.
+The sticker image should be an animated WebP.
 
 ---
 

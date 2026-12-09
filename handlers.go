@@ -1845,6 +1845,9 @@ func (s *server) SendSticker() http.HandlerFunc {
 		PackName      string
 		PackPublisher string
 		Emojis        []string
+		Audio         string
+		AudioMimeType string
+		Seconds       uint32
 		ContextInfo   waE2E.ContextInfo
 		QuotedMessage *waE2E.Message `json:"QuotedMessage,omitempty"`
 	}
@@ -1929,7 +1932,7 @@ func (s *server) SendSticker() http.HandlerFunc {
 			return
 		}
 
-		msg := &waE2E.Message{StickerMessage: &waE2E.StickerMessage{
+		sticker := &waE2E.StickerMessage{
 			URL:           proto.String(uploaded.URL),
 			DirectPath:    proto.String(uploaded.DirectPath),
 			MediaKey:      uploaded.MediaKey,
@@ -1938,9 +1941,41 @@ func (s *server) SendSticker() http.HandlerFunc {
 			FileSHA256:    uploaded.FileSHA256,
 			FileLength:    proto.Uint64(uint64(len(processedData))),
 			PngThumbnail:  t.PngThumbnail,
-		}}
+		}
+		sticker.ContextInfo = buildContextInfo(t.ContextInfo, t.QuotedMessage)
 
-		msg.StickerMessage.ContextInfo = buildContextInfo(t.ContextInfo, t.QuotedMessage)
+		var msg *waE2E.Message
+		if t.Audio != "" {
+			audioData, audioMime, err := resolveAudioStickerData(r.Context(), t.Audio, t.AudioMimeType)
+			if err != nil {
+				s.Respond(w, r, http.StatusBadRequest, err)
+				return
+			}
+
+			uploadedAudio, err := mediaCache.GetOrUploadAudio(context.Background(), clientManager.GetWhatsmeowClient(txtid), audioData, audioMime)
+			if err != nil {
+				s.Respond(w, r, http.StatusInternalServerError, errors.New(fmt.Sprintf("Failed to upload audio: %v", err)))
+				return
+			}
+
+			now := time.Now()
+			sticker.IsAnimated = proto.Bool(true)
+			sticker.StickerSentTS = proto.Int64(now.UnixMilli())
+			sticker.Audio = &waE2E.StickerMessage_AudioMessage{AudioMessage: &waE2E.AudioMessage{
+				URL:               proto.String(uploadedAudio.URL),
+				DirectPath:        proto.String(uploadedAudio.DirectPath),
+				MediaKey:          uploadedAudio.MediaKey,
+				Mimetype:          proto.String(audioMime),
+				FileSHA256:        uploadedAudio.FileSHA256,
+				FileEncSHA256:     uploadedAudio.FileEncSHA256,
+				FileLength:        proto.Uint64(uint64(len(audioData))),
+				Seconds:           proto.Uint32(t.Seconds),
+				MediaKeyTimestamp: proto.Int64(now.Unix()),
+			}}
+			msg = buildAudioStickerMessage(sticker)
+		} else {
+			msg = &waE2E.Message{StickerMessage: sticker}
+		}
 
 		resp, err = sendMessageWithRecovery(txtid, clientManager.GetWhatsmeowClient(txtid), context.Background(), recipient, msg, whatsmeow.SendRequestExtra{ID: msgid})
 		if err != nil {
@@ -1961,6 +1996,16 @@ func (s *server) SendSticker() http.HandlerFunc {
 			s.Respond(w, r, http.StatusOK, string(responseJson))
 		}
 		return
+	}
+}
+
+// buildAudioStickerMessage wraps a sticker that carries audio in the same
+// audioStickerMessage container WhatsApp uses for audio stickers.
+func buildAudioStickerMessage(sticker *waE2E.StickerMessage) *waE2E.Message {
+	return &waE2E.Message{
+		AudioStickerMessage: &waE2E.FutureProofMessage{
+			Message: &waE2E.Message{StickerMessage: sticker},
+		},
 	}
 }
 

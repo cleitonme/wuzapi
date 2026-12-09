@@ -779,7 +779,11 @@ func encodeJPEGThumbnail(img image.Image) []byte {
 }
 
 func runFFmpegConversion(input []byte, inputExt string, ffmpegArgs func(inPath, outPath string) []string, errMsg string) ([]byte, error) {
-	inFile, err := os.CreateTemp("", "sticker-input-*"+inputExt)
+	return runFFmpegConversionTo(input, inputExt, ".webp", ffmpegArgs, errMsg)
+}
+
+func runFFmpegConversionTo(input []byte, inputExt, outputExt string, ffmpegArgs func(inPath, outPath string) []string, errMsg string) ([]byte, error) {
+	inFile, err := os.CreateTemp("", "ffmpeg-input-*"+inputExt)
 	if err != nil {
 		return nil, err
 	}
@@ -790,7 +794,7 @@ func runFFmpegConversion(input []byte, inputExt string, ffmpegArgs func(inPath, 
 		return nil, err
 	}
 
-	outFile, err := os.CreateTemp("", "sticker-output-*.webp")
+	outFile, err := os.CreateTemp("", "ffmpeg-output-*"+outputExt)
 	if err != nil {
 		return nil, err
 	}
@@ -842,6 +846,102 @@ func convertImageToWebP(input []byte) ([]byte, error) {
 			outPath,
 		}
 	}, "ffmpeg failed converting image sticker")
+}
+
+// audioStickerMime is the audio format WhatsApp uses for audio stickers.
+const audioStickerMime = "audio/ogg; codecs=opus"
+
+// convertAudioToOggOpus converts audio data of any format to OGG/Opus.
+func convertAudioToOggOpus(input []byte, inputExt string) ([]byte, error) {
+	if inputExt == "" {
+		inputExt = ".audio"
+	}
+	return runFFmpegConversionTo(input, inputExt, ".ogg", func(inPath, outPath string) []string {
+		return []string{
+			"-y",
+			"-i", inPath,
+			"-vn",
+			"-c:a", "libopus",
+			"-b:a", "32k",
+			"-f", "ogg",
+			outPath,
+		}
+	}, "ffmpeg failed converting audio sticker")
+}
+
+func audioExtensionForMime(mime string) string {
+	m := strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0]))
+	switch m {
+	case "audio/mpeg", "audio/mp3":
+		return ".mp3"
+	case "audio/mp4", "audio/m4a", "audio/x-m4a":
+		return ".m4a"
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return ".wav"
+	case "audio/webm":
+		return ".webm"
+	case "audio/aac":
+		return ".aac"
+	case "audio/flac", "audio/x-flac":
+		return ".flac"
+	}
+	return ".audio"
+}
+
+// isOpusOggMime reports whether the mime type already is OGG/Opus.
+func isOpusOggMime(mime string) bool {
+	m := strings.ToLower(mime)
+	return strings.Contains(m, "ogg") && strings.Contains(m, "opus")
+}
+
+// resolveAudioStickerData decodes or fetches the audio part of an audio sticker
+// and converts it to OGG/Opus when needed.
+func resolveAudioStickerData(ctx context.Context, audio, mimeHint string) ([]byte, string, error) {
+	var filedata []byte
+	var mimeType string
+
+	switch {
+	case strings.HasPrefix(audio, "data:"):
+		dataURL, err := dataurl.DecodeString(audio)
+		if err != nil {
+			return nil, "", errors.New("could not decode base64 encoded audio from payload")
+		}
+		filedata = dataURL.Data
+		mimeType = dataURL.MediaType.ContentType()
+
+	case isHTTPURL(audio):
+		data, ct, err := fetchURLBytes(ctx, audio, fetchAudioMaxBytes)
+		if err != nil {
+			return nil, "", fmt.Errorf("failed to fetch audio from url: %v", err)
+		}
+		filedata = data
+		mimeType = ct
+
+	default:
+		return nil, "", errors.New("audio data should start with \"data:audio/\" or be a valid HTTP URL")
+	}
+
+	if mimeHint != "" {
+		mimeType = mimeHint
+	}
+	if mimeType == "" {
+		mimeType = http.DetectContentType(filedata)
+	}
+
+	if !strings.HasPrefix(strings.ToLower(mimeType), "audio/") {
+		return nil, "", fmt.Errorf("audio sticker data must be an audio file, got mime type %q", mimeType)
+	}
+
+	if !isOpusOggMime(mimeType) {
+		converted, err := convertAudioToOggOpus(filedata, audioExtensionForMime(mimeType))
+		if err != nil {
+			return nil, "", fmt.Errorf("failed to convert audio sticker to ogg/opus: %w", err)
+		}
+		filedata = converted
+		mimeType = audioStickerMime
+	}
+
+	return filedata, mimeType, nil
 }
 
 func processStickerData(stickerData string, mimeOverride string, packID, packName, packPublisher string, emojis []string) ([]byte, string, error) {

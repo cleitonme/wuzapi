@@ -1215,7 +1215,7 @@ paths:
       tags:
         - Chat 
       summary: Sends a sticker message
-      description: Sends a sticker message (must be base64 encoded in image/webp or video/mp4 format)
+      description: Sends a sticker message (base64 encoded image/webp or video/mp4). Add Audio to send an audio sticker.
       security:
         - ApiKeyAuth: []
       requestBody:
@@ -1224,6 +1224,11 @@ paths:
           application/json:
             schema:
               $ref: '#/definitions/MessageSticker'
+            example:
+              Phone: "5491155554444"
+              Sticker: "data:image/webp;base64,iVBORw0KGgoAAAANSU..."
+              Audio: "data:audio/ogg; codecs=opus;base64,T2dnUw..."
+              Seconds: 6
 
       responses:
         200:
@@ -2576,6 +2581,18 @@ definitions:
       Sticker:
         type: string
         example: "data:image/webp;base64,iVBORw0"
+      Audio:
+        type: string
+        description: "Optional audio for an audio sticker. Data URI or HTTP URL. Converted to OGG/Opus when needed."
+        example: "data:audio/ogg; codecs=opus;base64,T2dnUw..."
+      AudioMimeType:
+        type: string
+        description: "Optional mime type of the audio. Default: audio/ogg; codecs=opus"
+        example: "audio/ogg; codecs=opus"
+      Seconds:
+        type: integer
+        description: "Optional duration of the audio sticker in seconds"
+        example: 6
       Id:
         type: string
         example: "ABCDABCD1234"
