@@ -757,6 +757,27 @@
             "description": "Delete a message from a chat."
           },
           "response": []
+        },
+        {
+          "name": "Send Status (group)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "token", "value": "{{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"image\",\n  \"file\": \"https://exemplo.com/status.jpg\",\n  \"text\": \"Aviso para o grupo\",\n  \"group\": \"120363123456789012@g.us\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/send/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["send", "status"]
+            },
+            "description": "Send a group status. Use type=text/image/video; omit group for a normal status."
+          },
+          "response": []
         }
       ]
     },

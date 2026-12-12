@@ -1560,6 +1560,91 @@ paths:
             application/json:
               schema:
                 example: { "code": 500, "error": "failed to get message history", "success": false }
+  /send/status:
+    post:
+      tags:
+        - Status
+      summary: Send a status (stories)
+      description: |
+        Sends a WhatsApp status with support for text, image, video and audio.
+
+        - Normal send: omit `recipients`, `max_recipients` and `group`.
+        - Explicit send: set `recipients` to validate and target specific numbers/JIDs.
+        - Partial send: set `max_recipients` to cap the audience.
+        - Group status: set `group` to a group JID (`@g.us`). The status is published in the group and appears to members in the Status tab. Only `text`, `image` and `video` are supported; audio returns 400. `group` cannot be combined with `recipients` or `max_recipients`.
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type:
+                  type: string
+                  enum: [text, image, video, audio, myaudio, ptt]
+                  description: Status type.
+                  example: image
+                text:
+                  type: string
+                  description: Text content or caption (max 656 characters for text status).
+                  example: Aviso para o grupo
+                background_color:
+                  type: integer
+                  minimum: 1
+                  maximum: 19
+                  description: Background color index for text status.
+                  example: 7
+                font:
+                  type: integer
+                  enum: [0, 1, 2, 6, 7, 8, 9, 10]
+                  description: Font for text status.
+                  example: 1
+                file:
+                  type: string
+                  description: Media URL or base64 (required for media types).
+                  example: https://exemplo.com/status.jpg
+                mimetype:
+                  type: string
+                  description: MIME type of the file, when needed.
+                  example: image/jpeg
+                recipients:
+                  type: array
+                  description: Explicit recipients. Not allowed together with `group`.
+                  items:
+                    type: string
+                  example: ["5511999999999", "5511888888888@s.whatsapp.net"]
+                max_recipients:
+                  type: integer
+                  minimum: 0
+                  description: Cap on the audience. Not allowed together with `group`.
+                  example: 100
+                group:
+                  type: string
+                  description: Group JID (`@g.us`) to publish a group status. Only `text`, `image` and `video`.
+                  example: "120363123456789012@g.us"
+              required:
+                - type
+      responses:
+        200:
+          description: Status sent
+          content:
+            application/json:
+              schema:
+                example: { "code": 200, "data": { "Id": "ABCD1234", "content": { "type": "image", "text": "Aviso para o grupo" }, "messageTimestamp": 1672531200000, "status": "Pending" }, "success": true }
+        400:
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                example: { "code": 400, "error": "audio is not supported for group status", "success": false }
+        500:
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                example: { "code": 500, "error": "error sending group status: no session", "success": false }
   /status/set/text:
     post:
       tags:

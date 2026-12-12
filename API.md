@@ -743,6 +743,32 @@ curl -X POST -H 'Token: 1234ABCD' -H 'Content-Type: application/json' --data '{"
 
 ---
 
+## Send Status (stories)
+
+Sends a WhatsApp status supporting `text`, `image`, `video` and audio types (`audio`, `myaudio`, `ptt`).
+
+- Normal send: omit `recipients`, `max_recipients` and `group`.
+- Explicit send: set `recipients` to target specific numbers/JIDs.
+- Partial send: set `max_recipients` to cap the audience.
+- Group status: set `group` to a group JID (`@g.us`). The status is published in the group and appears to members in the Status tab. Only `text`, `image` and `video` are supported (audio returns `400`). `group` cannot be combined with `recipients` or `max_recipients`.
+
+Endpoint: _/send/status_
+
+Method: **POST**
+
+
+```
+curl -X POST -H 'Token: 1234ABCD' -H 'Content-Type: application/json' --data '{"type":"image","file":"https://exemplo.com/status.jpg","text":"Aviso para o grupo","group":"120363123456789012@g.us"}' http://localhost:8080/send/status
+```
+
+Response for a group status:
+
+```
+{"code":200,"data":{"Id":"ABCD1234","content":{"type":"image","text":"Aviso para o grupo"},"messageTimestamp":1672531200000,"status":"Pending"},"success":true}
+```
+
+---
+
 ## Chat Presence Indication
 
 Sends indication if you are writing/composing a text or audio message to the other party. possible states are "composing" and "paused". if media is set to "audio" it will indicate an audio message is being recorded.

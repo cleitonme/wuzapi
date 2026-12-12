@@ -1272,6 +1272,7 @@ func (s *server) SendStatus() http.HandlerFunc {
 		Mimetype        string   `json:"mimetype"`
 		Recipients      []string `json:"recipients"`     // nÃºmeros, JIDs @s.whatsapp.net ou @lid
 		MaxRecipients   int      `json:"max_recipients"` // cap de seguranÃ§a
+		Group           string   `json:"group"`          // JID do grupo (@g.us) para status de grupo
 	}
 
 	// Cores ARGB reais do WhatsApp para status de texto (uint32 â€” bit 31 setado Ã© alpha=FF)
@@ -1338,139 +1339,163 @@ func (s *server) SendStatus() http.HandlerFunc {
 
 		// â”€â”€ resoluÃ§Ã£o de audiÃªncia â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 		statusJID := types.NewJID("status", "broadcast")
+		isGroupStatus := false
 
-		// ObtÃ©m lista completa de privacidade de status
-		reqCtx := r.Context()
-
-		privacySettings, err := client.GetStatusPrivacy(reqCtx)
-		if err != nil {
-			log.Warn().Err(err).Msg("could not get status privacy; using empty audience")
-		}
-
-		// ConstrÃ³i lista base de JIDs de audiÃªncia a partir da privacidade
-		var audienceJIDs []types.JID
-		for _, ps := range privacySettings {
-			for _, jid := range ps.List {
-				audienceJIDs = append(audienceJIDs, jid)
+		// status de grupo: publica no grupo (@g.us) em vez do status da conta.
+		// Nao combina com recipients/max_recipients e nao aceita audio.
+		if t.Group != "" {
+			if len(t.Recipients) > 0 || t.MaxRecipients > 0 {
+				s.Respond(w, r, http.StatusBadRequest,
+					errors.New("group status cannot be combined with recipients or max_recipients"))
+				return
 			}
+			if t.Type == "audio" || t.Type == "myaudio" || t.Type == "ptt" {
+				s.Respond(w, r, http.StatusBadRequest,
+					errors.New("audio is not supported for group status"))
+				return
+			}
+			groupJID, parseErr := types.ParseJID(t.Group)
+			if parseErr != nil || groupJID.Server != types.GroupServer {
+				s.Respond(w, r, http.StatusBadRequest,
+					errors.New("missing or invalid group JID (expected @g.us)"))
+				return
+			}
+			statusJID = groupJID
+			isGroupStatus = true
 		}
 
-		// debug info
 		type discardedEntry struct {
 			Recipient string `json:"recipient"`
 			Reason    string `json:"reason"`
 		}
 		var discarded []discardedEntry
-
 		var statusJidList []types.JID
 
-		if len(t.Recipients) > 0 {
-			// â”€â”€ modo explÃ­cito: valida cada recipient informado â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-			var candidates []types.JID
-			seen := map[string]bool{}
+		// ObtÃ©m lista completa de privacidade de status
+		if !isGroupStatus {
+			reqCtx := r.Context()
 
-			for _, raw := range t.Recipients {
-				// normaliza para JID
-				var jid types.JID
-				var parseErr error
-
-				switch {
-				case strings.HasSuffix(raw, "@lid"):
-					jid, parseErr = types.ParseJID(raw)
-					if parseErr != nil {
-						discarded = append(discarded, discardedEntry{raw, "invalid_format"})
-						continue
-					}
-					// tenta resolver LID â†’ PN via cache local
-					resolved, resolveErr := client.Store.LIDs.GetPNForLID(reqCtx, jid)
-					if resolveErr != nil || resolved.IsEmpty() {
-						discarded = append(discarded, discardedEntry{raw, "lid_unresolved"})
-						continue
-					}
-					jid = resolved
-
-				case strings.HasSuffix(raw, "@s.whatsapp.net"):
-					jid, parseErr = types.ParseJID(raw)
-					if parseErr != nil {
-						discarded = append(discarded, discardedEntry{raw, "invalid_format"})
-						continue
-					}
-
-				default:
-					// nÃºmero puro â€” assume @s.whatsapp.net
-					normalized := raw + "@s.whatsapp.net"
-					jid, parseErr = types.ParseJID(normalized)
-					if parseErr != nil {
-						discarded = append(discarded, discardedEntry{raw, "invalid_format"})
-						continue
-					}
-				}
-
-				key := jid.String()
-				if seen[key] {
-					discarded = append(discarded, discardedEntry{raw, "duplicate"})
-					continue
-				}
-				seen[key] = true
-				candidates = append(candidates, jid)
+			privacySettings, err := client.GetStatusPrivacy(reqCtx)
+			if err != nil {
+				log.Warn().Err(err).Msg("could not get status privacy; using empty audience")
 			}
 
-			// verifica existÃªncia no WhatsApp em batch
-			if len(candidates) > 0 {
-				onWA, checkErr := client.IsOnWhatsApp(reqCtx, func() []string {
-					nums := make([]string, len(candidates))
-					for i, j := range candidates {
-						nums[i] = j.User
-					}
-					return nums
-				}())
+			// ConstrÃ³i lista base de JIDs de audiÃªncia a partir da privacidade
+			var audienceJIDs []types.JID
+			for _, ps := range privacySettings {
+				for _, jid := range ps.List {
+					audienceJIDs = append(audienceJIDs, jid)
+				}
+			}
 
-				waSet := map[string]bool{}
-				if checkErr == nil {
-					for _, info := range onWA {
-						if info.IsIn {
-							waSet[info.JID.User] = true
+			if len(t.Recipients) > 0 {
+				// â”€â”€ modo explÃ­cito: valida cada recipient informado â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+				var candidates []types.JID
+				seen := map[string]bool{}
+
+				for _, raw := range t.Recipients {
+					// normaliza para JID
+					var jid types.JID
+					var parseErr error
+
+					switch {
+					case strings.HasSuffix(raw, "@lid"):
+						jid, parseErr = types.ParseJID(raw)
+						if parseErr != nil {
+							discarded = append(discarded, discardedEntry{raw, "invalid_format"})
+							continue
+						}
+						// tenta resolver LID â†’ PN via cache local
+						resolved, resolveErr := client.Store.LIDs.GetPNForLID(reqCtx, jid)
+						if resolveErr != nil || resolved.IsEmpty() {
+							discarded = append(discarded, discardedEntry{raw, "lid_unresolved"})
+							continue
+						}
+						jid = resolved
+
+					case strings.HasSuffix(raw, "@s.whatsapp.net"):
+						jid, parseErr = types.ParseJID(raw)
+						if parseErr != nil {
+							discarded = append(discarded, discardedEntry{raw, "invalid_format"})
+							continue
+						}
+
+					default:
+						// nÃºmero puro â€” assume @s.whatsapp.net
+						normalized := raw + "@s.whatsapp.net"
+						jid, parseErr = types.ParseJID(normalized)
+						if parseErr != nil {
+							discarded = append(discarded, discardedEntry{raw, "invalid_format"})
+							continue
 						}
 					}
-				}
 
-				// constrÃ³i set de audiÃªncia (PN e equivalÃªncias LID conhecidas)
-				audienceSet := map[string]bool{}
-				for _, aj := range audienceJIDs {
-					audienceSet[aj.User] = true
-				}
-
-				for _, jid := range candidates {
-					if checkErr == nil && !waSet[jid.User] {
-						discarded = append(discarded, discardedEntry{jid.String(), "not_on_whatsapp"})
+					key := jid.String()
+					if seen[key] {
+						discarded = append(discarded, discardedEntry{raw, "duplicate"})
 						continue
 					}
-					if len(audienceJIDs) > 0 && !audienceSet[jid.User] {
-						discarded = append(discarded, discardedEntry{jid.String(), "outside_status_audience"})
-						continue
+					seen[key] = true
+					candidates = append(candidates, jid)
+				}
+
+				// verifica existÃªncia no WhatsApp em batch
+				if len(candidates) > 0 {
+					onWA, checkErr := client.IsOnWhatsApp(reqCtx, func() []string {
+						nums := make([]string, len(candidates))
+						for i, j := range candidates {
+							nums[i] = j.User
+						}
+						return nums
+					}())
+
+					waSet := map[string]bool{}
+					if checkErr == nil {
+						for _, info := range onWA {
+							if info.IsIn {
+								waSet[info.JID.User] = true
+							}
+						}
 					}
-					statusJidList = append(statusJidList, jid)
+
+					// constrÃ³i set de audiÃªncia (PN e equivalÃªncias LID conhecidas)
+					audienceSet := map[string]bool{}
+					for _, aj := range audienceJIDs {
+						audienceSet[aj.User] = true
+					}
+
+					for _, jid := range candidates {
+						if checkErr == nil && !waSet[jid.User] {
+							discarded = append(discarded, discardedEntry{jid.String(), "not_on_whatsapp"})
+							continue
+						}
+						if len(audienceJIDs) > 0 && !audienceSet[jid.User] {
+							discarded = append(discarded, discardedEntry{jid.String(), "outside_status_audience"})
+							continue
+						}
+						statusJidList = append(statusJidList, jid)
+					}
 				}
+
+				if len(statusJidList) == 0 {
+					resp := map[string]interface{}{
+						"Details": "no valid recipients after validation",
+						"Debug":   map[string]interface{}{"discarded_recipients": discarded},
+					}
+					respJson, _ := json.Marshal(resp)
+					s.Respond(w, r, http.StatusBadRequest, string(respJson))
+					return
+				}
+
+			} else {
+				// â”€â”€ modo normal: usa audiÃªncia completa da privacidade â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+				statusJidList = audienceJIDs
 			}
 
-			if len(statusJidList) == 0 {
-				resp := map[string]interface{}{
-					"Details": "no valid recipients after validation",
-					"Debug":   map[string]interface{}{"discarded_recipients": discarded},
-				}
-				respJson, _ := json.Marshal(resp)
-				s.Respond(w, r, http.StatusBadRequest, string(respJson))
-				return
+			// aplica cap max_recipients
+			if t.MaxRecipients > 0 && len(statusJidList) > t.MaxRecipients {
+				statusJidList = statusJidList[:t.MaxRecipients]
 			}
-
-		} else {
-			// â”€â”€ modo normal: usa audiÃªncia completa da privacidade â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-			statusJidList = audienceJIDs
-		}
-
-		// aplica cap max_recipients
-		if t.MaxRecipients > 0 && len(statusJidList) > t.MaxRecipients {
-			statusJidList = statusJidList[:t.MaxRecipients]
 		}
 
 		// â”€â”€ constrÃ³i a mensagem por tipo â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1606,27 +1631,39 @@ func (s *server) SendStatus() http.HandlerFunc {
 		// Pre-warm: busca a lista completa de destinatarios do status e popula
 		// o cache de devices de todos eles antes de chamar SendMessage.
 		// Assim o usync interno encontra tudo em cache e nao vai a rede.
-		recipients, recipErr := client.DangerousInternals().GetStatusBroadcastRecipients(sendCtx)
-		if recipErr != nil {
-			log.Warn().Err(recipErr).Msg("could not get status recipients for pre-warm; sending anyway")
-		} else if len(recipients) > 0 {
-			// GetUserDevicesContext aceita ate ~250 JIDs por chamada (limite do usync).
-			// Para agendas grandes, divide em batches de 100.
-			batchSize := 100
-			for i := 0; i < len(recipients); i += batchSize {
-				end := i + batchSize
-				if end > len(recipients) {
-					end = len(recipients)
-				}
-				batch := recipients[i:end]
-				if _, err := client.GetUserDevicesContext(sendCtx, batch); err != nil {
-					log.Warn().Err(err).Int("batch_start", i).Msg("pre-warm batch failed")
-					break
+		// (apenas status normal; status de grupo usa o fluxo padrao de grupo)
+		if !isGroupStatus {
+			recipients, recipErr := client.DangerousInternals().GetStatusBroadcastRecipients(sendCtx)
+			if recipErr != nil {
+				log.Warn().Err(recipErr).Msg("could not get status recipients for pre-warm; sending anyway")
+			} else if len(recipients) > 0 {
+				// GetUserDevicesContext aceita ate ~250 JIDs por chamada (limite do usync).
+				// Para agendas grandes, divide em batches de 100.
+				batchSize := 100
+				for i := 0; i < len(recipients); i += batchSize {
+					end := i + batchSize
+					if end > len(recipients) {
+						end = len(recipients)
+					}
+					batch := recipients[i:end]
+					if _, err := client.GetUserDevicesContext(sendCtx, batch); err != nil {
+						log.Warn().Err(err).Int("batch_start", i).Msg("pre-warm batch failed")
+						break
+					}
 				}
 			}
 		}
 
-		resp, err := sendMessageWithRecovery(txtid, client, sendCtx, statusJID, msg, whatsmeow.SendRequestExtra{ID: msgid})
+		// status de grupo: envolve o conteudo em groupStatusMessageV2 e marca a
+		// stanza com <meta is_group_status="true">.
+		statusExtra := whatsmeow.SendRequestExtra{ID: msgid}
+		if isGroupStatus {
+			msg = wrapGroupStatusMessage(msg)
+			nodes := []waBinary.Node{{Tag: "meta", Attrs: waBinary.Attrs{"is_group_status": "true"}}}
+			statusExtra.AdditionalNodes = &nodes
+		}
+
+		resp, err := sendMessageWithRecovery(txtid, client, sendCtx, statusJID, msg, statusExtra)
 		if err != nil {
 			s.Respond(w, r, http.StatusInternalServerError,
 				fmt.Errorf("error sending status: %v", err))
@@ -1636,6 +1673,24 @@ func (s *server) SendStatus() http.HandlerFunc {
 		historyStr := r.Context().Value("userinfo").(Values).Get("History")
 		historyLimit, _ := strconv.Atoi(historyStr)
 		s.saveOutgoingMessageToHistory(txtid, statusJID.String(), msgid, "status/"+t.Type, t.Text, "", historyLimit)
+
+		// resposta compativel com uazapi para status de grupo
+		if isGroupStatus {
+			response := map[string]interface{}{
+				"Id":               msgid,
+				"content":          map[string]interface{}{"type": t.Type, "text": t.Text},
+				"messageTimestamp": resp.Timestamp.UnixMilli(),
+				"status":           "Pending",
+			}
+			responseJson, err := json.Marshal(response)
+			if err != nil {
+				s.Respond(w, r, http.StatusInternalServerError, err)
+				return
+			}
+			log.Info().Str("group", statusJID.String()).Str("id", msgid).Msg("Group status sent")
+			s.Respond(w, r, http.StatusOK, string(responseJson))
+			return
+		}
 
 		log.Info().
 			Str("timestamp", fmt.Sprintf("%v", resp.Timestamp)).
@@ -1662,6 +1717,41 @@ func (s *server) SendStatus() http.HandlerFunc {
 		}
 		s.Respond(w, r, http.StatusOK, string(responseJson))
 	}
+}
+
+// wrapGroupStatusMessage envolve o conteudo de um status de grupo em
+// Message.groupStatusMessageV2 (campo 103) e marca o contextInfo interno com
+// isGroupStatus. O whatsmeow envia essa mensagem para o JID do grupo junto com
+// a stanza <meta is_group_status="true">.
+func wrapGroupStatusMessage(inner *waE2E.Message) *waE2E.Message {
+	markGroupStatusContext(inner)
+	return &waE2E.Message{
+		GroupStatusMessageV2: &waE2E.FutureProofMessage{Message: inner},
+	}
+}
+
+func markGroupStatusContext(msg *waE2E.Message) {
+	if msg == nil {
+		return
+	}
+	switch {
+	case msg.ImageMessage != nil:
+		msg.ImageMessage.ContextInfo = withIsGroupStatus(msg.ImageMessage.ContextInfo)
+	case msg.VideoMessage != nil:
+		msg.VideoMessage.ContextInfo = withIsGroupStatus(msg.VideoMessage.ContextInfo)
+	case msg.ExtendedTextMessage != nil:
+		msg.ExtendedTextMessage.ContextInfo = withIsGroupStatus(msg.ExtendedTextMessage.ContextInfo)
+	case msg.AudioMessage != nil:
+		msg.AudioMessage.ContextInfo = withIsGroupStatus(msg.AudioMessage.ContextInfo)
+	}
+}
+
+func withIsGroupStatus(ci *waE2E.ContextInfo) *waE2E.ContextInfo {
+	if ci == nil {
+		ci = &waE2E.ContextInfo{}
+	}
+	ci.IsGroupStatus = proto.Bool(true)
+	return ci
 }
 
 // Sends an Image message
