@@ -2535,6 +2535,8 @@ func (s *server) SendButtons() http.HandlerFunc {
 		// hasPix controla se algum botÃ£o Ã© PIX (precisa de biz node diferente)
 		var nativeBtns []*waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton
 		hasPix := false
+		copyParamsJSON := ""
+		nowSec := time.Now().Unix()
 
 		for _, btn := range t.Buttons {
 
@@ -2641,9 +2643,6 @@ func (s *server) SendButtons() http.HandlerFunc {
 			if title == "" {
 				title = strings.TrimSpace(btn.ButtonTextU)
 			}
-			if title == "" {
-				continue
-			}
 			if runes := []rune(title); len(runes) > 20 {
 				title = string(runes[:20])
 			}
@@ -2686,6 +2685,10 @@ func (s *server) SendButtons() http.HandlerFunc {
 				}
 			}
 
+			if title == "" && btnType != "copy" {
+				continue
+			}
+
 			switch btnType {
 			case "reply":
 				paramsJSON, _ := json.Marshal(map[string]string{"display_text": title, "id": id})
@@ -2710,10 +2713,23 @@ func (s *server) SendButtons() http.HandlerFunc {
 					ButtonParamsJSON: proto.String(string(paramsJSON)),
 				})
 			case "copy":
-				paramsJSON, _ := json.Marshal(map[string]string{"display_text": title, "copy_code": resolvedCopy})
+				if resolvedCopy == "" {
+					s.Respond(w, r, http.StatusBadRequest, errors.New("copy button requires copy_code or ButtonCopy"))
+					return
+				}
+				if copyParamsJSON != "" {
+					s.Respond(w, r, http.StatusBadRequest, errors.New("only one copy button is supported per message"))
+					return
+				}
+				paramsJSON, err := buildCopySignupParamsJSON(resolvedCopy, nowSec)
+				if err != nil {
+					s.Respond(w, r, http.StatusBadRequest, err)
+					return
+				}
+				copyParamsJSON = paramsJSON
 				nativeBtns = append(nativeBtns, &waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{
-					Name:             proto.String("cta_copy"),
-					ButtonParamsJSON: proto.String(string(paramsJSON)),
+					Name:             proto.String(buttonFlowInAppSignup),
+					ButtonParamsJSON: proto.String(paramsJSON),
 				})
 			default:
 				continue
@@ -2781,10 +2797,7 @@ func (s *server) SendButtons() http.HandlerFunc {
 				Text: proto.String(body),
 			},
 			InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{
-				NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{
-					Buttons:        nativeBtns,
-					MessageVersion: proto.Int32(1),
-				},
+				NativeFlowMessage: buildButtonsNativeFlowMessage(nativeBtns, copyParamsJSON),
 			},
 		}
 
@@ -2798,35 +2811,15 @@ func (s *server) SendButtons() http.HandlerFunc {
 			InteractiveMessage: interactiveMsg,
 		}
 
-		// --- Biz Node: diferente para PIX vs botÃµes normais ---
+		// --- Biz Node: PIX, cópia (inapp_signup) ou botões normais (mixed) ---
 		var extraNodes []waBinary.Node
 
 		if hasPix {
-			// PIX: native_flow com name="payment_info" (sem v=9)
-			extraNodes = []waBinary.Node{{
-				Tag: "biz",
-				Content: []waBinary.Node{{
-					Tag:   "interactive",
-					Attrs: waBinary.Attrs{"type": "native_flow", "v": "1"},
-					Content: []waBinary.Node{{
-						Tag:   "native_flow",
-						Attrs: waBinary.Attrs{"name": "payment_info"},
-					}},
-				}},
-			}}
+			extraNodes = buildButtonsBizNode(buttonFlowPaymentInfo)
+		} else if copyParamsJSON != "" {
+			extraNodes = buildButtonsBizNode(buttonFlowInAppSignup)
 		} else {
-			// BotÃµes CTA normais: native_flow com v=9 e name="mixed"
-			extraNodes = []waBinary.Node{{
-				Tag: "biz",
-				Content: []waBinary.Node{{
-					Tag:   "interactive",
-					Attrs: waBinary.Attrs{"type": "native_flow", "v": "1"},
-					Content: []waBinary.Node{{
-						Tag:   "native_flow",
-						Attrs: waBinary.Attrs{"v": "9", "name": "mixed"},
-					}},
-				}},
-			}}
+			extraNodes = buildButtonsBizNode(buttonFlowMixed)
 		}
 
 		// --- Envio ---

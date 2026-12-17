@@ -2537,6 +2537,25 @@ definitions:
       Body:
         type: string
         example: How you doin
+      Buttons:
+        type: array
+        description: "Buttons to send. For copy buttons, use Type=copy with CopyCode (or ButtonCopy); include the code in Body as well for the best experience."
+        items:
+          type: object
+          properties:
+            Type:
+              type: string
+              example: copy
+            Title:
+              type: string
+              example: Copiar
+            CopyCode:
+              type: string
+              example: PROMO10
+            ButtonCopy:
+              type: string
+              description: "Legacy alias for CopyCode"
+              example: PROMO10
       Id:
         type: string
         example: "ABCDABCD1234"
